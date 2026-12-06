@@ -1,0 +1,61 @@
+name: ios-unsigned
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install deps
+        env:
+          CI: '1'
+        run: |
+          npm install
+          npx expo install --fix || true
+
+      - name: Prebuild iOS
+        env:
+          CI: '1'
+        run: npx expo prebuild -p ios --no-install
+
+      - name: Pod install
+        run: cd ios && pod install
+
+      - name: Build unsigned .app
+        run: |
+          set -e
+          cd ios
+          WS=$(ls -d *.xcworkspace | head -n1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          echo "workspace=$WS scheme=$SCHEME"
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          echo "products:"; ls -la ios/build/Build/Products/Release-iphoneos || true
+          APP=$(ls -d ios/build/Build/Products/Release-iphoneos/*.app 2>/dev/null | head -n1)
+          echo "app=$APP"
+          test -n "$APP"
+          rm -rf Payload DSHRemote-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry DSHRemote-unsigned.ipa Payload
+          ls -la DSHRemote-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DSHRemote-ipa
+          path: DSHRemote-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
